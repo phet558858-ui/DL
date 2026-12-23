@@ -2,7 +2,7 @@
 <html lang="lo">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>ຮູບຖ່າຍຂອງເຈົ້າ - PNS Photobooth</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -42,7 +42,6 @@
       border-radius: 20px;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
       border: 1px solid var(--border);
-      overflow: hidden;
       display: flex;
       flex-direction: column;
     }
@@ -101,7 +100,10 @@
     }
 
     .actions {
-      padding: 16px;
+      position: sticky;
+      bottom: 0;
+      border-radius: 0 0 20px 20px;
+      padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
       background: var(--bg);
       border-top: 1px solid var(--border);
       text-align: center;
@@ -178,135 +180,88 @@
 
   <script>
     (function () {
-      const statusBox = document.getElementById("statusBox");
-      const resultImage = document.getElementById("resultImage");
-      const downloadBtn = document.getElementById("downloadBtn");
-      const canvas = document.getElementById("workCanvas");
-      const ctx = canvas.getContext("2d");
-
-      // ດຶງລິ້ງຮູບຈາກ URL parameter (?img=..., ?url=..., ?photo=...) ຫຼື hash (#...)
-      function getImageUrl() {
-        const params = new URLSearchParams(window.location.search);
-        const fromParam =
-          params.get("img") ||
-          params.get("url") ||
-          params.get("photo") ||
-          params.get("src");
-        if (fromParam) return fromParam;
-
-        if (window.location.hash && window.location.hash.length > 1) {
-          const hashVal = window.location.hash.substring(1);
-          if (hashVal.startsWith("http") || hashVal.startsWith("data:")) {
-            return decodeURIComponent(hashVal);
-          }
-        }
-        return null;
-      }
-
-      // ຕັ້ງຄ່າການຂະຫຍາຍຮູບ: ຕັດເອົາຟາກຊ້າຍ 50% ແລ້ວຂະຫຍາຍເປັນ 2 ເທົ່າ (ສູງສຸດ 2400px ເພື່ອບໍ່ໃຫ້ໜັກເກີນໄປ)
-      const SCALE_FACTOR = 2;
-      const MAX_WIDTH = 2400;
-
-      let croppedDataUrl = null;
+      const $ = (id) => document.getElementById(id);
+      const statusBox = $("statusBox"), resultImage = $("resultImage"),
+            downloadBtn = $("downloadBtn"), canvas = $("workCanvas");
+      const TARGET_WIDTH = 1764; // ຄວາມກວ້າງຂັ້ນຕ່ຳຂອງແຖບຮູບ
+      const params = new URLSearchParams(location.search);
+      let outputUrl = null;
       let fileName = "PNS-Photobooth.jpg";
+
+      // ຮອງຮັບ #cloudname/ລະຫັດຮູບ (QR ຈາກໂປຣແກຣມ) ແລະ ?img=... (ແບບເກົ່າ)
+      function getImageUrl() {
+        const direct = ["img", "url", "photo", "src"].map((k) => params.get(k)).find(Boolean);
+        if (direct) return direct;
+        const hash = location.hash.slice(1);
+        if (/^(https?|data)(:|%3A)/i.test(hash)) return decodeURIComponent(hash);
+        const m = hash.match(/^([\w-]+)\/([\w\-\/.]+)$/);
+        if (!m) return null;
+        const id = m[2].replace(/\.(jpe?g|png)$/i, "");
+        fileName = "PNS-photobooth-" + id.split("/").pop() + ".jpg";
+        return "https://res.cloudinary.com/" + m[1] + "/image/upload/" + id + ".jpg";
+      }
 
       function showError(message) {
         statusBox.innerHTML = message;
-        statusBox.style.display = "block";
-        resultImage.style.display = "none";
-        downloadBtn.disabled = true;
       }
 
-      function processImage(imgUrl) {
-        const img = new Image();
-        img.crossOrigin = "anonymous";
+      // ຮູບອາດຍັງອັບໂຫຼດບໍ່ແລ້ວ ຈຶ່ງລອງໃໝ່ 5 ຄັ້ງ
+      async function fetchPhoto(url) {
+        for (let i = 0; i < 6; i++) {
+          const res = await fetch(url).catch(() => null);
+          if (res && res.ok) return res.blob();
+          if (i < 5) await new Promise((r) => setTimeout(r, 3000));
+        }
+        throw new Error("load");
+      }
 
-        img.onload = function () {
-          try {
-            // ເລືອກເອົາສະເພາະເຄິ່ງໜຶ່ງຟາກຊ້າຍ
-            const cropX = 0;
-            const cropY = 0;
-            const cropWidth = Math.floor(img.naturalWidth / 2);
-            const cropHeight = img.naturalHeight;
-
-            // ຄຳນວນຂະໜາດໃໝ່ແບບສົມສ່ວນ
-            let targetWidth = cropWidth * SCALE_FACTOR;
-            let targetHeight = cropHeight * SCALE_FACTOR;
-
-            if (targetWidth > MAX_WIDTH) {
-              const ratio = MAX_WIDTH / targetWidth;
-              targetWidth = MAX_WIDTH;
-              targetHeight = Math.round(targetHeight * ratio);
-            }
-
-            canvas.width = targetWidth;
-            canvas.height = targetHeight;
-
-            ctx.imageSmoothingEnabled = true;
+      async function processImage(url) {
+        try {
+          let blob = await fetchPhoto(url);
+          const img = new Image();
+          await new Promise((ok, fail) => {
+            img.onload = ok;
+            img.onerror = fail;
+            img.src = URL.createObjectURL(blob);
+          });
+          const w = img.naturalWidth, h = img.naturalHeight;
+          // ແຜ່ນເຕັມ 2 ແຖບ: ຕັດເອົາເຄິ່ງຊ້າຍ. ແຖບດຽວ: ໃຊ້ທັງໝົດ
+          const cropW = w / h > 0.5 ? Math.floor(w / 2) : w;
+          const scale = Math.max(1, Math.min(TARGET_WIDTH / cropW, 3));
+          if (cropW !== w || scale !== 1) {
+            canvas.width = Math.round(cropW * scale);
+            canvas.height = Math.round(h * scale);
+            const ctx = canvas.getContext("2d");
             ctx.imageSmoothingQuality = "high";
-            ctx.fillStyle = "#ffffff";
-            ctx.fillRect(0, 0, targetWidth, targetHeight);
-
-            ctx.drawImage(
-              img,
-              cropX,
-              cropY,
-              cropWidth,
-              cropHeight,
-              0,
-              0,
-              targetWidth,
-              targetHeight
-            );
-
-            // ແປງເປັນຮູບຄວາມລະອຽດສູງ (JPEG 95%)
-            croppedDataUrl = canvas.toDataURL("image/jpeg", 0.95);
-            resultImage.src = croppedDataUrl;
-            resultImage.style.display = "block";
-            statusBox.style.display = "none";
-            downloadBtn.disabled = false;
-
-            const params = new URLSearchParams(window.location.search);
-            const customName = params.get("name");
-            if (customName) {
-              fileName = customName.endsWith(".jpg") || customName.endsWith(".png")
-                ? customName
-                : customName + ".jpg";
-            }
-          } catch (err) {
-            showError(
-              "ບໍ່ສາມາດຕັດຮູບໄດ້ ເນື່ອງຈາກຂໍ້ຈຳກັດດ້ານຄວາມປອດໄພ (CORS) ຂອງເຊີບເວີທີ່ເກັບຮູບ."
-            );
+            ctx.drawImage(img, 0, 0, cropW, h, 0, 0, canvas.width, canvas.height);
+            blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.95));
           }
-        };
-
-        img.onerror = function () {
-          showError(
-            "ບໍ່ສາມາດໂຫຼດຮູບພາບໄດ້.<br>ກະລຸນາກວດສອບລິ້ງຮູບພາບ ຫຼື ລອງສະແກນ QR Code ໃໝ່."
-          );
-        };
-
-        img.src = imgUrl;
+          outputUrl = URL.createObjectURL(blob);
+          resultImage.src = outputUrl;
+          resultImage.style.display = "block";
+          statusBox.style.display = "none";
+          downloadBtn.disabled = false;
+          const name = params.get("name");
+          if (name) fileName = /\.(jpg|png)$/.test(name) ? name : name + ".jpg";
+        } catch (err) {
+          showError("ບໍ່ສາມາດໂຫຼດຮູບພາບໄດ້.<br>ລໍຖ້າຈັກໜ້ອຍ ແລ້ວສະແກນ QR Code ໃໝ່.");
+        }
       }
 
       downloadBtn.addEventListener("click", function () {
-        if (!croppedDataUrl) return;
+        if (!outputUrl) return;
         const a = document.createElement("a");
-        a.href = croppedDataUrl;
+        a.href = outputUrl;
         a.download = fileName;
         document.body.appendChild(a);
         a.click();
-        document.body.removeChild(a);
+        a.remove();
       });
+      window.addEventListener("hashchange", () => location.reload());
 
       const imageUrl = getImageUrl();
-      if (!imageUrl) {
-        showError(
-          "ຍັງບໍ່ມີລິ້ງຮູບພາບ.<br>ຕົວຢ່າງການໃຊ້ງານ:<br><code>?img=URL_ຂອງຮູບ</code>"
-        );
-      } else {
-        processImage(imageUrl);
-      }
+      if (imageUrl) processImage(imageUrl);
+      else showError("ຍັງບໍ່ມີຮູບພາບ.<br>ກະລຸນາສະແກນ QR Code ທີ່ຢູ່ເທິງຮູບຂອງເຈົ້າ.");
     })();
   </script>
 </body>
