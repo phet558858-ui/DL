@@ -1,1 +1,314 @@
+<!DOCTYPE html>
+<html lang="lo">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ຮູບຖ່າຍຂອງເຈົ້າ - PNS Photobooth</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Lao:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f6f2ea;
+      --card: #ffffff;
+      --primary: #1f3b7c;
+      --primary-hover: #172e63;
+      --text: #1e293b;
+      --muted: #5b6472;
+      --border: #e2dcd0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Noto Sans Lao", system-ui, -apple-system, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 480px;
+      background: var(--card);
+      border-radius: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      text-align: center;
+      padding: 18px 16px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    header h1 {
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--primary);
+    }
+
+    .preview-area {
+      padding: 14px;
+      background: #faf7f0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 260px;
+    }
+
+    #resultImage {
+      width: 100%;
+      height: auto;
+      display: none;
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      background: #fff;
+    }
+
+    .status {
+      font-size: 0.95rem;
+      color: var(--muted);
+      text-align: center;
+      padding: 24px 12px;
+      line-height: 1.6;
+    }
+
+    .spinner {
+      width: 34px;
+      height: 34px;
+      border: 4px solid #dce3f2;
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 12px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .actions {
+      padding: 16px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+      text-align: center;
+    }
+
+    .btn-download {
+      width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background-color: var(--primary);
+      color: #ffffff;
+      border: none;
+      border-radius: 14px;
+      padding: 14px 20px;
+      font-family: inherit;
+      font-size: 1.05rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.2s, transform 0.1s;
+    }
+
+    .btn-download:hover:not(:disabled) {
+      background-color: var(--primary-hover);
+    }
+
+    .btn-download:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    .btn-download:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .tip {
+      margin-top: 12px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    canvas {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>ຮູບຖ່າຍຂອງເຈົ້າ</h1>
+    </header>
+
+    <div class="preview-area">
+      <div id="statusBox" class="status">
+        <div class="spinner"></div>
+        ກຳລັງໂຫຼດ ແລະ ປັບຂະໜາດຮູບພາບ...
+      </div>
+      <img id="resultImage" alt="ຮູບຖ່າຍຂອງເຈົ້າ" />
+    </div>
+
+    <div class="actions">
+      <button id="downloadBtn" class="btn-download" disabled>
+        ⬇ ດາວໂຫຼດຮູບ
+      </button>
+      <p class="tip">
+        iPhone: ຖ້າຢາກເກັບໄວ້ໃນແອັບຮູບພາບ ໃຫ້ກົດຄ້າງທີ່ຮູບ ແລ້ວເລືອກ “Save to Photos”.
+      </p>
+    </div>
+  </div>
+
+  <canvas id="workCanvas"></canvas>
+
+  <script>
+    (function () {
+      const statusBox = document.getElementById("statusBox");
+      const resultImage = document.getElementById("resultImage");
+      const downloadBtn = document.getElementById("downloadBtn");
+      const canvas = document.getElementById("workCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // ດຶງລິ້ງຮູບຈາກ URL parameter (?img=..., ?url=..., ?photo=...) ຫຼື hash (#...)
+      function getImageUrl() {
+        const params = new URLSearchParams(window.location.search);
+        const fromParam =
+          params.get("img") ||
+          params.get("url") ||
+          params.get("photo") ||
+          params.get("src");
+        if (fromParam) return fromParam;
+
+        if (window.location.hash && window.location.hash.length > 1) {
+          const hashVal = window.location.hash.substring(1);
+          if (hashVal.startsWith("http") || hashVal.startsWith("data:")) {
+            return decodeURIComponent(hashVal);
+          }
+        }
+        return null;
+      }
+
+      // ຕັ້ງຄ່າການຂະຫຍາຍຮູບ: ຕັດເອົາຟາກຊ້າຍ 50% ແລ້ວຂະຫຍາຍເປັນ 2 ເທົ່າ (ສູງສຸດ 2400px ເພື່ອບໍ່ໃຫ້ໜັກເກີນໄປ)
+      const SCALE_FACTOR = 2;
+      const MAX_WIDTH = 2400;
+
+      let croppedDataUrl = null;
+      let fileName = "PNS-Photobooth.jpg";
+
+      function showError(message) {
+        statusBox.innerHTML = message;
+        statusBox.style.display = "block";
+        resultImage.style.display = "none";
+        downloadBtn.disabled = true;
+      }
+
+      function processImage(imgUrl) {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+
+        img.onload = function () {
+          try {
+            // ເລືອກເອົາສະເພາະເຄິ່ງໜຶ່ງຟາກຊ້າຍ
+            const cropX = 0;
+            const cropY = 0;
+            const cropWidth = Math.floor(img.naturalWidth / 2);
+            const cropHeight = img.naturalHeight;
+
+            // ຄຳນວນຂະໜາດໃໝ່ແບບສົມສ່ວນ
+            let targetWidth = cropWidth * SCALE_FACTOR;
+            let targetHeight = cropHeight * SCALE_FACTOR;
+
+            if (targetWidth > MAX_WIDTH) {
+              const ratio = MAX_WIDTH / targetWidth;
+              targetWidth = MAX_WIDTH;
+              targetHeight = Math.round(targetHeight * ratio);
+            }
+
+            canvas.width = targetWidth;
+            canvas.height = targetHeight;
+
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = "high";
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, targetWidth, targetHeight);
+
+            ctx.drawImage(
+              img,
+              cropX,
+              cropY,
+              cropWidth,
+              cropHeight,
+              0,
+              0,
+              targetWidth,
+              targetHeight
+            );
+
+            // ແປງເປັນຮູບຄວາມລະອຽດສູງ (JPEG 95%)
+            croppedDataUrl = canvas.toDataURL("image/jpeg", 0.95);
+            resultImage.src = croppedDataUrl;
+            resultImage.style.display = "block";
+            statusBox.style.display = "none";
+            downloadBtn.disabled = false;
+
+            const params = new URLSearchParams(window.location.search);
+            const customName = params.get("name");
+            if (customName) {
+              fileName = customName.endsWith(".jpg") || customName.endsWith(".png")
+                ? customName
+                : customName + ".jpg";
+            }
+          } catch (err) {
+            showError(
+              "ບໍ່ສາມາດຕັດຮູບໄດ້ ເນື່ອງຈາກຂໍ້ຈຳກັດດ້ານຄວາມປອດໄພ (CORS) ຂອງເຊີບເວີທີ່ເກັບຮູບ."
+            );
+          }
+        };
+
+        img.onerror = function () {
+          showError(
+            "ບໍ່ສາມາດໂຫຼດຮູບພາບໄດ້.<br>ກະລຸນາກວດສອບລິ້ງຮູບພາບ ຫຼື ລອງສະແກນ QR Code ໃໝ່."
+          );
+        };
+
+        img.src = imgUrl;
+      }
+
+      downloadBtn.addEventListener("click", function () {
+        if (!croppedDataUrl) return;
+        const a = document.createElement("a");
+        a.href = croppedDataUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      });
+
+      const imageUrl = getImageUrl();
+      if (!imageUrl) {
+        showError(
+          "ຍັງບໍ່ມີລິ້ງຮູບພາບ.<br>ຕົວຢ່າງການໃຊ້ງານ:<br><code>?img=URL_ຂອງຮູບ</code>"
+        );
+      } else {
+        processImage(imageUrl);
+      }
+    })();
+  </script>
+</body>
+</html>
 
